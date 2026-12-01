@@ -1,0 +1,37 @@
+Sarandip Casa firmware
+Copyright 2026 The Sarandip Casa authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+----------------------------------------------------------------------------------------------------------
+Third-party components
+----------------------------------------------------------------------------------------------------------
+
+1. Wake word models (models/wakeword/*.tflite, *.json) - shipped in this repository
+   ESPHome micro_wake_word Model Collection, https://github.com/esphome/micro-wake-word-models
+   (commit 40ff33f, models/v2): hey_jarvis (default), okay_nabu, hey_mycroft
+   Copyright 2024-2026 Open Home Foundation. Apache License 2.0.
+   The full upstream LICENSE and NOTICE are in models/wakeword/.
+   Wake word names such as "Jarvis", "Nabu" and "Mycroft" may refer to trademarks, products, services,
+   characters or works owned by third parties (J.A.R.V.I.S. is a fictional character from third-party
+   works). They are used only to identify what each model detects. Sarandip is not affiliated
+   with, sponsored or endorsed by any of those owners, and the Apache License grants no trademark rights.
+
+2. ESPMicroSpeechFeatures 1.1.0 - fetched at build time (lib_deps)
+   https://github.com/kahrendt/ESPMicroSpeechFeatures - Apache License 2.0.
+   Includes parts of the TensorFlow Lite Micro audio frontend, Copyright The TensorFlow Authors, Apache-2.0.
+
+3. Adafruit NeoPixel 1.15.5 - fetched at build time (lib_deps)
+   https://github.com/adafruit/Adafruit_NeoPixel - GNU LGPL v3.0 (approved for this project, 20/11/2026).
+   If you distribute a prebuilt firmware binary, the LGPL requires that recipients can relink it with a
+   modified version of this library: publishing this repository's complete source and build instructions
+   (as this project does) satisfies that. Source builds from this repository are unaffected.
+
+4. Arduino core for the ESP32 (arduino-esp32 3.3.x via the pioarduino platform) - build toolchain
+   https://github.com/espressif/arduino-esp32 - GNU LGPL v2.1 (same relinking note as above).
+
+5. ESP-IDF 5.5 and its components, including esp-tflite-micro (TensorFlow Lite Micro), mbedTLS and the
+   ESP x509 certificate bundle - linked from the prebuilt Arduino libraries
+   https://github.com/espressif/esp-idf - Apache License 2.0 (components carry their own notices,
+   e.g. mbedTLS Apache-2.0, TensorFlow Lite Micro Apache-2.0 Copyright The TensorFlow Authors).
+   Some prebuilt Espressif binary blobs (Wi-Fi/PHY) are distributed by Espressif under their own terms.

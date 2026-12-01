@@ -1,0 +1,21 @@
+# Build output
+.pio/
+.pioenvs/
+.piolibdeps/
+*.bin
+*.elf
+*.map
+*.o
+/build/
+
+# Local, never committed
+include/secrets.h
+platformio_override.ini
+.dev.vars
+*.pem
+*.key
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

@@ -1,0 +1,16 @@
+# Build output
+.pio/
+*.bin
+*.elf
+*.map
+*.o
+# Local, never committed
+firmware/include/secrets.h
+firmware/platformio_override*.ini
+.dev.vars
+*.pem
+*.key
+# Slicer output (share STLs and sources, not machine G-code)
+*.gcode
+*.3mf
+.DS_Store

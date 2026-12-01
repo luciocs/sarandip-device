@@ -1,0 +1,9 @@
+Sarandip device: firmware and hardware designs
+Copyright 2026 The Sarandip authors
+
+Firmware and documentation: Apache License 2.0 (see LICENSE).
+Hardware designs (hardware/): see hardware/LICENSE.
+
+Third-party components used by the firmware are listed in firmware/NOTICE.
+The case sources use the "Pacifico" and "Poppins" fonts (SIL Open Font License 1.1) to cut text; the fonts
+are not included. Install them before exporting STLs from source.
