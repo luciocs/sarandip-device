@@ -51,3 +51,8 @@ Do not open a public issue. Use GitHub's private vulnerability reporting on this
 Some files here are published from the maintainers' working repositories (firmware releases and case versions).
 Pull requests are still welcome on any file: accepted changes are merged upstream and come back in the next sync,
 so a merged change may reappear with small wording or formatting differences.
+
+## Related repositories
+
+- Office server: https://github.com/luciocs/sarandip-office-server
+- Home voice server: https://github.com/luciocs/sarandip-casa-server

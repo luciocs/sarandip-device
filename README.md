@@ -14,8 +14,14 @@ This repository holds the parts of Sarandip that are open:
 | [`hardware/home-gauntlet/`](hardware/home-gauntlet/) | Wearable gauntlet-style home device, STLs | [`hardware/LICENSE`](hardware/LICENSE) + CC BY 4.0 attribution ([details](hardware/home-gauntlet/ATTRIBUTION.md)) |
 | [`docs/`](docs/) | Diagrams and the Contributor License Agreement | Apache-2.0 |
 
-The voice server lives in its own repository, [`sarandip-casa-server`](https://github.com/luciocs/sarandip-casa-server)
-(AGPL-3.0; its wire protocol document is Apache-2.0).
+The servers live in their own repositories (both AGPL-3.0; the wire protocol document is Apache-2.0):
+
+| Repository | For | Role |
+|---|---|---|
+| [`sarandip-office-server`](https://github.com/luciocs/sarandip-office-server) | Offices | Self-hostable office server: speech in, answer out, to the agent you already use. Optional ambient listening, off by default, with a pluggable decider and no Sarandip filter. |
+| [`sarandip-casa-server`](https://github.com/luciocs/sarandip-casa-server) | Home | Home voice server, typically on Cloudflare Workers in your own account. No ambient listening. |
+
+The device protocol (`sarandip-ws-1`) is documented in the home server's [`PROTOCOL.md`](https://github.com/luciocs/sarandip-casa-server/blob/main/PROTOCOL.md). The office server records what it implements in [`docs/PROTOCOL-SUPPORT.md`](https://github.com/luciocs/sarandip-office-server/blob/main/docs/PROTOCOL-SUPPORT.md). You can also write your own server.
 
 ### Open core: what is not here
 
@@ -85,17 +91,20 @@ Check the README in each case folder before printing; the parts are drafts and a
 ## Connect it to an agent
 
 The device talks only to the server you pair it with (HTTPS and a WebSocket it opens itself; it never
-listens on an inbound port after setup). The open [voice server](https://github.com/luciocs/sarandip-casa-server)
-does speech-to-text, a fast answer and text-to-speech, and forwards questions that need tools to the agent
-you already use: a webhook (for example a Grok Bot routine or OpenClaw), an OpenAI-compatible API or the
-Anthropic API. The device protocol is documented in the server's `PROTOCOL.md`, so you can also write your own server.
+listens on an inbound port after setup). Use [sarandip-office-server](https://github.com/luciocs/sarandip-office-server)
+for an office, or [sarandip-casa-server](https://github.com/luciocs/sarandip-casa-server) at home. Both do
+speech-to-text, a spoken answer and a hand-off to the agent you already use: a webhook (for example a Grok Bot
+routine or OpenClaw), an OpenAI-compatible API or the Anthropic API. See the protocol links above if you want
+to write your own server.
 
 ## Privacy by design
 
 - The wake word runs **on the device**. Nothing is sent before the wake word, the button or a touch.
-- **Ambient listening is off.** A stock build cannot do it; an ambient-capable build does it only after your server opts that
-  device in, shows it on the LED ring the whole time, and stops for the mute switch and for a pause
-  ([details](firmware/docs/ambient.md)).
+- **Ambient listening is opt-in, and off by default.** A stock firmware build cannot do it. An ambient-capable
+  build (`sarandip-s3-ambient`) does it only after your server opts that device in — the open
+  [office server](https://github.com/luciocs/sarandip-office-server) supports this — shows it on the LED ring the
+  whole time, and stops for the mute switch and for a pause ([details](firmware/docs/ambient.md)). The home
+  server does not offer ambient listening.
 - The **mute switch** is a physical switch read by the firmware; when it is closed, no audio is captured.
 - No secrets in the firmware image; the device token can be revoked on the server.
 - Updates are HTTPS, same-origin, SHA-256 checked, ECDSA-signed when a public key is compiled in, with rollback.
