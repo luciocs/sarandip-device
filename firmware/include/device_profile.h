@@ -65,10 +65,25 @@ inline bool ambientFromListenToken(const char *s) {
   return strcmp(b, "off") != 0;
 }
 
-// Ambient listening is locked OFF in this firmware: the device only captures audio after the wake word or the
-// push-to-talk button. Server keys (ambient_listen / ambient_enabled) cannot turn it on.
-static const bool PROFILE_AMBIENT_LOCKED_OFF = true;
-constexpr bool ambientDefaultOn() { return !PROFILE_AMBIENT_LOCKED_OFF; }
+// Ambient listening is OFF by default and opt-in twice:
+//   1. the build must allow it (-DSARANDIP_AMBIENT_ALLOWED=1, see env sarandip-s3-ambient in platformio.ini).
+//      A stock build is "locked off": no server key can turn it on, exactly like the first public release.
+//   2. the server must switch it on for THIS device with ambient_listen "on" (or ambient_enabled 1) in
+//      GET /bloco/config. Any other value, a missing key in a full config, or an unreachable server leaves it off.
+// While it is on the LED ring shows it (see ambient_indicator.h), the mute switch and a server-side room pause
+// stop capture, and audio only ever lives in RAM. Capture after the wake word, the button or the touch pad is unchanged.
+#ifndef SARANDIP_AMBIENT_ALLOWED
+#define SARANDIP_AMBIENT_ALLOWED 0
+#endif
+static const bool PROFILE_AMBIENT_LOCKED_OFF = !SARANDIP_AMBIENT_ALLOWED;
+constexpr bool ambientDefaultOn() { return false; }   // never on at boot: the server must opt this device in
+
+// Only the exact token "on" opts in (unlike ambientFromListenToken, where anything but "off" counts as on).
+inline bool ambientOptInToken(const char *s) {
+  char b[16];
+  copyLower(s, b, (int)sizeof b);
+  return strcmp(b, "on") == 0;
+}
 
 // keyIsString false = the JSON value was not a string (boolean, number, missing key).
 inline int bargeModeAfterConfig(int current, bool keyIsString, const char *token) {
@@ -84,11 +99,14 @@ inline bool ambientAfterConfig(bool current, bool listenIsString, const char *li
   return current;
 }
 
-// Same as ambientAfterConfig, but the locked profile always returns false.
+// Opt-in decision for a server config. Locked builds always return false. Otherwise: listen token "on" or
+// ambient_enabled == 1 opts in; any other value opts out; both keys missing keep `current`.
 inline bool ambientAfterConfigProfile(bool current, bool listenIsString, const char *listen,
                                       bool enabledIsNumber, int enabled) {
   if (PROFILE_AMBIENT_LOCKED_OFF) return false;
-  return ambientAfterConfig(current, listenIsString, listen, enabledIsNumber, enabled);
+  if (listenIsString) return ambientOptInToken(listen);
+  if (enabledIsNumber) return enabled == 1;
+  return current;
 }
 
 struct ListenPolicy {

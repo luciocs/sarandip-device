@@ -75,7 +75,7 @@ Holding BOOT while plugging in the device starts the chip's USB download mode in
 and plug it again without holding the button.
 
 **Privacy reminders:**
-- The device listens only after the wake word, the BOOT button, or the wrist pad (when fitted). Ambient listening is locked off in this firmware. A pad touch while the device is speaking barges in (stops playback, then listens). While muted, a touch does nothing.
+- The device listens only after the wake word, the BOOT button, or the wrist pad (when fitted). Ambient listening is off: stock builds never do it; an ambient-capable build does it only when the server opts the device in, and then the ring stays lit (`docs/ambient.md`). A pad touch while the device is speaking barges in (stops playback, then listens). While muted, a touch does nothing.
 - The mute switch stops all capture, also while you use it for the setup gestures (closed = muted, always).
 - During setup the microphone, the wake word and the server connection are off.
 - The setup network exists only while setup mode is open.

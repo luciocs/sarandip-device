@@ -31,7 +31,8 @@ plus the CLA grant.
 - **No personal data** in examples, tests, photos or STL text. Use fictional names and `example.com`.
 - **Privacy invariants hold.** A change that breaks one of these will not be merged:
   - capture starts only after the wake word, the button or the touch pad;
-  - ambient listening stays off in this firmware;
+  - ambient listening is off by default (stock builds cannot do it); an ambient-capable build needs the server's opt-in per
+    device, keeps the ring visibly lit while it is on and honors mute and pause;
   - the mute switch always wins;
   - no audio or transcripts in logs;
   - no inbound network listener outside the setup portal.

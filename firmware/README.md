@@ -16,7 +16,7 @@ License: **Apache-2.0** (see `LICENSE` and `NOTICE`). The server lives in its ow
 | Pairing | The setup page checks the device's own code (printed card, stored in NVS per device, kept on factory reset), then `POST {server}/v1/devices/pair` to the server the owner typed; that server enrolls the device on first use. Devices without their own code use a single-use code from the server. See `docs/claim-code.md`. |
 | Credentials | Wi-Fi, server URL and token in NVS, written atomically (two slots and a pointer). |
 | Wake word | On-device microWakeWord model chosen at build time; public default `hey_jarvis` ("Hey Jarvis"); `okay_nabu` and `hey_mycroft` selectable (see `docs/wake-word.md`). |
-| Listening | Only after the wake word, the button, or the wrist pad (when fitted). Ambient listening is locked off. |
+| Listening | Only after the wake word, the button, or the wrist pad (when fitted). Ambient listening is **off**: a stock build ignores every server key, and an ambient-capable build (`sarandip-s3-ambient`) listens only after the server opts that device in, with the ring always lit (see `docs/ambient.md`). |
 | Mute | Two-position switch on GPIO9 (closed = muted) stops all capture. Flipped quickly it also reopens setup or factory-resets (mute keeps working). |
 | Updates | **HTTPS OTA** from the paired Casa server (`GET /bloco/ota`), after a first USB flash of an OTA-capable image. See `docs/security.md`. |
 

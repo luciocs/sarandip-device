@@ -28,6 +28,7 @@ int main() {
   expect(!listenPolicyUnconfigured().ambientOn, "no /bloco/config: ambient off");
   expect(!ambientAfterConfigProfile(false, true, "on", false, 0), "ambient_listen on is ignored");
   expect(!ambientAfterConfigProfile(true, false, "", true, 1), "ambient_enabled 1 is ignored");
+  expect(!ambientAfterConfigProfile(true, true, "listen", true, 1), "stock build: no key can opt in (see test_ambient_policy.cpp)");
   // Base URL classes.
   expect(classifyDeviceBase("https://voice.example.workers.dev", false) == DEVICE_BASE_HTTPS, "https base");
   expect(classifyDeviceBase("http://192.168.0.10:8787", false) == DEVICE_BASE_REJECT, "http refused in release builds");

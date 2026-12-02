@@ -27,6 +27,7 @@
 #include "wake.h"
 #include "turn_policy.h"
 #include "device_profile.h"
+#include "ambient_indicator.h"
 #include "mic_config.h"
 #include "wav_stream.h"
 #include "adpcm.h"
@@ -152,7 +153,7 @@ NvsKv gKv;
 #define AMB_MAX_MS 8000              // server contract: ambient chunk <= 8 s, <= 2 MB
 struct SrdRt {
   volatile bool want = true;           // always true (single backend)
-  volatile bool ambientEnabled = !PROFILE_AMBIENT_LOCKED_OFF; // locked off (device_profile.h): server keys cannot turn it on
+  volatile bool ambientEnabled = false;   // always off at boot; needs an ambient-capable build AND the server's opt-in (device_profile.h)
   volatile bool wsEnabled = SRD_WS_DEFAULT;     // config "ws_enabled" (also needs a device id)
   volatile bool wsMuteEvents = true;   // config "ws_mute_events" (server pauses the whole ROOM on mute)
   volatile bool wsWake = true;         // config "ws_wake": wake event over WS instead of HTTP wake-log while the socket is up
@@ -225,7 +226,7 @@ void ledTask(void *) {
 #if defined(RING_PALETTE_LEGACY)
     switch (state) {
       case ST_BOOT: ring.setPixelColor(t % RING_LEDS, ring.Color(20, 20, 20)); break;
-      case ST_IDLE: if (ledPaused) { if ((t / 8) % 2) ring.fill(ring.Color(14, 0, 0)); } else if (ledAmb) ring.fill(ring.Color(8, ledAmbSpeech ? 40 : 18, 0));
+      case ST_IDLE: if (ledPaused) { if ((t / 8) % 2) ring.fill(ring.Color(14, 0, 0)); } else if (ledAmb) ring.fill(ring.Color(30, ledAmbSpeech ? 90 : 60, 30));
         else if (cfg.idleDim) ring.fill(ring.Color(2, 2, 2));
         if (ledNoServer && (t / 12) % 2) ring.setPixelColor(0, ring.Color(60, 25, 0)); break;
       case ST_MUTED: if (cfg.mutedDim) ring.fill(ring.Color(10, 0, 0)); break;
@@ -253,7 +254,7 @@ void ledTask(void *) {
       case ST_IDLE:
         if (ledPaused) { if ((t / 8) % 2) ring.fill(ring.Color(14, 0, 0)); }
         else if (ledAmb) { if (ledAmbSpeech) ring.fill(RW(60));
-                           else { float x = 0.5f * (1.0f - cosf(2.0f * (float)M_PI * (millis() % 5500) / 5500.0f)); ring.fill(RW((uint8_t)(10 + x * 14))); } }
+                           else { float x = 0.5f * (1.0f - cosf(2.0f * (float)M_PI * (millis() % 5500) / 5500.0f)); ring.fill(RW(ambientIdleLevel(x))); } }
         else if (cfg.idleDim) ring.fill(RY(4));
         if (ledNoServer && (t / 12) % 2) ring.fill(RO(40));
         break;
@@ -279,7 +280,7 @@ void ledTask(void *) {
       case ST_IDLE:
         if (ledPaused) { if ((t / 8) % 2) ring.fill(ring.Color(14, 0, 0)); }
         else if (ledAmb) { if (ledAmbSpeech) ring.fill(FC(60));
-                           else { float x = 0.5f * (1.0f - cosf(2.0f * (float)M_PI * (millis() % 5500) / 5500.0f)); ring.fill(FW((uint8_t)(10 + x * 14))); } }
+                           else { float x = 0.5f * (1.0f - cosf(2.0f * (float)M_PI * (millis() % 5500) / 5500.0f)); ring.fill(FW(ambientIdleLevel(x))); } }
         else if (cfg.idleDim) ring.fill(FB(4));
         if (ledNoServer && (t / 12) % 2) ring.fill(FO(40));
         break;
@@ -308,10 +309,13 @@ void ledTask(void *) {
       ring.clear(); uint32_t ph = millis() % (RING_LEDS * 3000 + 2000);
       if (ph < (uint32_t)RING_LEDS * 3000) ring.setPixelColor(ph / 3000, ring.Color(120, 120, 120));
     }
+    // While ambient listening is on, the server cannot dim or black out the ring (ambient_indicator.h).
+    const bool ambInd = ledAmb && !ledPaused;
+    const uint8_t bright = ambientBrightness(cfg.ledBright, ambInd);
     for (int i = 0; i < RING_LEDS; i++) {
-      if (i < 8 && (cfg.ledMask >> i) & 1) { ring.setPixelColor(i, 0); continue; }
-      if (cfg.ledBright < 255) { uint32_t c = ring.getPixelColor(i);
-        ring.setPixelColor(i, ring.Color(((c >> 16) & 255) * cfg.ledBright / 255, ((c >> 8) & 255) * cfg.ledBright / 255, (c & 255) * cfg.ledBright / 255)); }
+      if (ambientMaskApplies(ambInd) && i < 8 && (cfg.ledMask >> i) & 1) { ring.setPixelColor(i, 0); continue; }
+      if (bright < 255) { uint32_t c = ring.getPixelColor(i);
+        ring.setPixelColor(i, ring.Color(((c >> 16) & 255) * bright / 255, ((c >> 8) & 255) * bright / 255, (c & 255) * bright / 255)); }
     }
     ring.show();
     if (cfg.boardLedOff && (it % 50) == 0) rgbLedWrite(48, 0, 0, 0);  // onboard RGB, re-blank ~1/s
@@ -1005,6 +1009,16 @@ static bool jStr(const String &j, const char *k, String &out) {
   int a = j.indexOf('"', i); if (a < 0) return false; int b = j.indexOf('"', a + 1); if (b < 0) return false;
   out = j.substring(a + 1, b); return true;
 }
+// Ambient listening: opt-in twice (see device_profile.h). `full` = the whole GET /bloco/config body: there a missing key
+// means "not opted in" and switches ambient off. A partial update (WebSocket "config") with no key keeps the current value.
+static void applyAmbientKeys(const String &j, bool full) {
+  String v; float f = 0;
+  bool isStr = jStr(j, "ambient_listen", v), isNum = jNum(j, "ambient_enabled", f);
+  bool was = srd.ambientEnabled;
+  srd.ambientEnabled = ambientAfterConfigProfile(full ? false : was, isStr, v.c_str(), isNum, (int)f);
+  if (PROFILE_AMBIENT_LOCKED_OFF) { if (isStr || isNum) Serial.println("[cfg] ambient locked off in this build, server key ignored"); }
+  else if (was != srd.ambientEnabled) Serial.printf("[cfg] ambient listening turned %s by the server (the ring shows it while on)\n", srd.ambientEnabled ? "ON" : "off");
+}
 bool fetchConfig() {
   if (WiFi.status() != WL_CONNECTED) return false;
   String base = srdBase();
@@ -1131,9 +1145,7 @@ bool fetchConfig() {
     String v;
     // The server base comes only from pairing (NVS); a "sarandip_base" key cannot redirect the device token.
     if (jStr(j, "sarandip_base", v)) Serial.println("[cfg] sarandip_base ignored (base comes from pairing)");
-    // Ambient listening is locked off (ambientAfterConfigProfile); the server keys are ignored.
-    if (jStr(j, "ambient_listen", v) || jNum(j, "ambient_enabled", f)) Serial.println("[cfg] ambient locked off, server key ignored");
-    srd.ambientEnabled = false;
+    applyAmbientKeys(j, true);   // off unless this build allows ambient AND the server opted this device in
     if (jNum(j, "ws_enabled", f)) srd.wsEnabled = wsFromConfig(srd.wsEnabled, true, (int)f);
     if (jNum(j, "ws_mute_events", f)) srd.wsMuteEvents = f != 0;
     if (jNum(j, "ws_wake", f)) srd.wsWake = f != 0;
@@ -1207,6 +1219,7 @@ extern uint32_t wakeBlockUntil;
 //    tts_start + sarandip_v1 binary frames + tts_end, session_end, error.
 //    A wake turn sends text wake_pcm then raw PCM16 before the SA frames (0.7.5).
 // No audio is ever written to flash: ambient/turn buffers live in RAM (PSRAM) and are cleared after use.
+// Ambient listening (POST /bloco/ambient) is off unless the build allows it and the server opts this device in.
 // =====================================================================================================
 // v0.4.1: the prebuilt arduino-esp32 libs have CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC=y (every TLS session = ~40 KB of
 // internal RAM: 16 KB in + 4 KB out record buffers + handshake/x509). It cannot be changed without rebuilding the libs,
@@ -1534,6 +1547,7 @@ static void applySrdConfig(const String &j, bool fromWs) {
   if (jNum(j, "max_utterance_ms", f)) srd.maxUtt = constrain((int)f, 1000, AMB_MAX_MS);   // ambient only; the question cap is TURN_MAX_MS
   if (jNum(j, "volume", f)) { srd.volume = volumeFromChannel(f, fromWs); volumePersist(srd.volume); }
   if (!fromWs && jNum(j, "max_bytes", f)) srd.ambMaxBytes = (long)f;
+  applyAmbientKeys(j, !fromWs);
   srd.have = true;
   String ww; jStr(j, "wake_word", ww);
   Serial.printf("[srd] server config%s: silence_end %d ms, max_utt %d ms, volume %d (server wake_word '%s' ignored: local models rule)\n",
@@ -1632,7 +1646,7 @@ static void doConfigJob() {
   static uint8_t fails = 0;
   if (code == 200 && (resp.indexOf("\"vad\"") >= 0 || resp.indexOf("silence_end_ms") >= 0 || resp.indexOf("max_utterance_ms") >= 0)) {
     fails = 0; applySrdConfig(resp, false);
-  } else if (code == 200) { fails = 0; }   // device config (models, ambient_listen, ...) is applied by fetchConfig
+  } else if (code == 200) { fails = 0; applyAmbientKeys(resp, true); }   // other device config is applied by fetchConfig
   else { fails++; srdCfgDue = false; Serial.printf("[srd] GET /bloco/config -> %d (keeping previous values)\n", code); }
 }
 static void doWakeLogJob(const Job &j) {
@@ -2533,11 +2547,11 @@ void srdLoop(bool m) {
   if (wc && netQ && ledPaused && pausedSrc == PAUSE_HTTP && wsState != 2 && millis() - lastProbe > 60000) {
     lastProbe = millis(); Job j = {}; j.t = J_PROBE; xQueueSend(netQ, &j, 0); }
   if (m != prevM) { prevM = m; if (m) ambReset("muted"); if (srd.wsMuteEvents) wsPush(m ? "mute" : "unmute", "\"source\":\"button\""); }
-  bool can = srd.ambientEnabled && !m && !ledPaused && ambBuf != nullptr;
+  bool can = ambientCaptureAllowed(srd.ambientEnabled, m, ledPaused, ambBuf != nullptr);   // opt-in AND not muted AND not paused
   bool act = can && wc && millis() >= ambAuthBlockUntil;
   if (!act && ambSt != AMB_IDLE) ambReset("ambient stopped");
   ambOn = act;
-  ledAmb = can;            // white breathing whenever ambient is enabled and not muted/paused (on even if a capture is momentarily held)
+  ledAmb = can;            // the ring is lit whenever ambient is enabled and not muted/paused (even if a capture is momentarily held); see ambient_indicator.h
   lateLoop(m);
   if (ttsReady) {
     if (m) { Serial.println("[ws] tts dropped: muted"); ttsReady = false; ttsN = 0; }

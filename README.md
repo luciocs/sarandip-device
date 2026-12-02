@@ -22,7 +22,9 @@ The voice server lives in its own repository, [`sarandip-casa-server`](https://g
 The hosted Sarandip service for offices is a separate, commercial product. It adds the company-context
 relevance filter (what is company business and what gets discarded), fleet management for many rooms and
 devices, consent and audit tooling, integrations with company knowledge bases, support, and ready-made
-hardware. You do not need any of it to build and run the device in this repository with your own server.
+hardware. You do not need any of it to build and run the device in this repository with your own server. Optional
+ambient listening is part of the open firmware and the open office server; only the filter that decides what is company
+business is part of the hosted service.
 
 ![Exploded view of the office device](docs/images/office-case-exploded.png)
 
@@ -91,7 +93,9 @@ Anthropic API. The device protocol is documented in the server's `PROTOCOL.md`, 
 ## Privacy by design
 
 - The wake word runs **on the device**. Nothing is sent before the wake word, the button or a touch.
-- **Ambient listening is locked off** in this firmware.
+- **Ambient listening is off.** A stock build cannot do it; an ambient-capable build does it only after your server opts that
+  device in, shows it on the LED ring the whole time, and stops for the mute switch and for a pause
+  ([details](firmware/docs/ambient.md)).
 - The **mute switch** is a physical switch read by the firmware; when it is closed, no audio is captured.
 - No secrets in the firmware image; the device token can be revoked on the server.
 - Updates are HTTPS, same-origin, SHA-256 checked, ECDSA-signed when a public key is compiled in, with rollback.
