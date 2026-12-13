@@ -18,6 +18,7 @@ License: **Apache-2.0** (see `LICENSE` and `NOTICE`). The server lives in its ow
 | Wake word | On-device microWakeWord model chosen at build time; public default `hey_jarvis` ("Hey Jarvis"); `okay_nabu` and `hey_mycroft` selectable (see `docs/wake-word.md`). |
 | Listening | Only after the wake word, the button, or the wrist pad (when fitted). Ambient listening is **off**: a stock build ignores every server key, and an ambient-capable build (`sarandip-s3-ambient`) listens only after the server opts that device in, with the ring always lit (see `docs/ambient.md`). |
 | Mute | Two-position switch on GPIO9 (closed = muted) stops all capture. Flipped quickly it also reopens setup or factory-resets (mute keeps working). |
+| Display and touch (optional) | Build `sarandip-s3-display`: a round GC9A01 screen with an animated face that mirrors the ring (listening dots, thinking dots, a mouth that follows the reply audio, optional smile from a server emotion tag), and a touch panel (mic pad: tap to talk, hold 10 s for touch mute; volume slider: tap, hold, swipe). See `docs/display-gc9a01.md` and `docs/touch-panel.md`. |
 | Updates | **HTTPS OTA** from the paired Casa server (`GET /bloco/ota`), after a first USB flash of an OTA-capable image. See `docs/security.md`. |
 
 ## Wrist pad
@@ -56,6 +57,8 @@ ESP32-S3 with 16 MB flash and octal PSRAM (e.g. ESP32-S3-DevKitC-1 N16R8).
 | Mute switch (to GND = muted) | 9 |
 | INMP441 SCK / WS / SD | 5 / 6 / 4 (optional 2nd mic SD on 7 with `MIC_COUNT=2`) |
 | MAX98357A BCLK / LRC / DIN / SD | 11 / 10 / 12 / 13 |
+| Touch slider "-" / "+" (`sarandip-s3-display` only) | 1 / 2 |
+| GC9A01 display SCL / SDA / DC / CS / RST (`sarandip-s3-display` only) | 18 / 17 / 16 / 15 / 21 |
 
 ## Build
 
@@ -65,6 +68,7 @@ Requires PlatformIO (6.1+). The platform is pinned in `platformio.ini`.
 pio run                                   # default env: sarandip-s3, wake word hey_jarvis
 pio run -e sarandip-s3-okay-nabu          # same firmware, wake word okay_nabu
 pio run -e sarandip-s3-hey-mycroft        # same firmware, wake word hey_mycroft
+pio run -e sarandip-s3-display            # round GC9A01 display + touch panel (mic pad, volume slider)
 pio run -e sarandip-s3-dev-http           # development only: also accepts http:// servers (local wrangler dev)
 tools/run_host_tests.sh                   # host unit tests (g++), no board needed
 ```

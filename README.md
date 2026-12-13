@@ -8,7 +8,7 @@ This repository holds the parts of Sarandip that are open:
 
 | Folder | What | License |
 |---|---|---|
-| [`firmware/`](firmware/) | ESP32-S3 firmware (PlatformIO, Arduino core): setup portal, pairing, on-device wake word, push-to-talk, mute switch, touch pad, LED ring, signed HTTPS OTA | Apache-2.0 |
+| [`firmware/`](firmware/) | ESP32-S3 firmware (PlatformIO, Arduino core): setup portal, pairing, on-device wake word, push-to-talk, mute switch, touch pad, optional touch volume slider and round display, LED ring, signed HTTPS OTA | Apache-2.0 |
 | [`hardware/office-case/`](hardware/office-case/) | Office device enclosure, Ø120 × 70 mm: OpenSCAD source and print-ready STLs (v3.3, and v3.4-touch with a volume slider and mic touch pad) | see [`hardware/LICENSE`](hardware/LICENSE) |
 | [`hardware/home-friday-case/`](hardware/home-friday-case/) | Home device enclosure ("Friday"), same electronics, with a push button | see [`hardware/LICENSE`](hardware/LICENSE) |
 | [`hardware/home-gauntlet/`](hardware/home-gauntlet/) | Wearable gauntlet-style home device, STLs | [`hardware/LICENSE`](hardware/LICENSE) + CC BY 4.0 attribution ([details](hardware/home-gauntlet/ATTRIBUTION.md)) |

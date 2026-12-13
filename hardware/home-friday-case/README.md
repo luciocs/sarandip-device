@@ -22,7 +22,7 @@ Status: draft, CAD-validated with the collision tests in the source. Button dime
 Adds touch controls on top of v1.7. Not printed or tested yet.
 
 - **Volume slider** on the front wall above the grille: a debossed "− ⟷ +" band with an inner pocket for two
-  complementary copper-tape triangles (GPIO1 and GPIO2, read as a ratio). Slider firmware is **not written yet**.
+  complementary copper-tape triangles (GPIO1 and GPIO2, read as a ratio). The firmware reads them as two pads (tap, hold, swipe) with `-DSARANDIP_TOUCH_PANEL`; see `firmware/docs/touch-panel.md`.
 - **Microphone pad** in the centre of the top cap: a shallow dish (or a thin ring outline, recommended for
   printing) with a microphone icon, and a copper-tape ring pocket underneath, wired to GPIO14. The current
   firmware already supports this pad (touch to talk, touch to interrupt).

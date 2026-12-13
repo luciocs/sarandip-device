@@ -19,3 +19,6 @@ platformio_override.ini
 .vscode/
 .idea/
 .DS_Store
+
+# Private display assets (never committed)
+include/private/

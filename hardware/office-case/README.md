@@ -37,7 +37,7 @@ with copper tape placed in shallow inner pockets. `TOUCH_ON = false` in the sour
 - **Volume slider**: a "-  <->  +" groove on the front wall, above the speaker grille.
   - Inside, a pocket takes two complementary copper-tape triangles. The wall is left ~1.6 mm thick over the pads.
   - The triangles go to **GPIO1** (DevKitC J3-4) and **GPIO2** (J3-5). Their tails run down two small channels.
-  - The firmware does **not** read the slider yet (planned: a ratiometric read of the two pads).
+  - The firmware reads the slider and the mic pad in the `sarandip-s3-display` build (`-DSARANDIP_TOUCH_PANEL`): tap, hold and swipe; see [`firmware/docs/touch-panel.md`](../../firmware/docs/touch-panel.md).
 - **Microphone pad**: a mic glyph on the centre cap, upright when read from the front.
   - Under the cap, a copper-tape annulus (r 5.8–12 mm) goes to **GPIO14 / TOUCH14** (DevKitC J1-20). The firmware already supports this pad.
   - The pad wire passes through a 4 mm hole in the LED carrier.

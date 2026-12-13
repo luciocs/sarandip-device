@@ -48,6 +48,15 @@
 #include "mbedtls/ecp.h"
 #include "esp_ota_ops.h"
 #include "touch_test.h"
+#include "emotion.h"        // reply emotion tag / keywords -> smile on the speaking face (SARANDIP_DISPLAY)
+#include "face_display.h"   // optional GC9A01 round display (-DSARANDIP_DISPLAY); empty inline stubs otherwise
+#include "touch_panel.h"    // optional touch panel (-DSARANDIP_TOUCH_PANEL): mic pad GPIO14, volume slider GPIO1/GPIO2
+// emotion -> smile on the speaking face: lasts ms (default 4.5 s) from the moment the face is speaking. sticky (serial 'e') waits for the next reply.
+static void emoApply(int emo, uint32_t ms, const char *why, bool sticky = false) {
+  if (emo != EMO_HAPPY) return;
+  displaySmile((uint16_t)(ms ? (ms > 15000 ? 15000 : ms) : 4500), sticky);
+  Serial.printf("[emo] happy (%s)\n", why);
+}
 #define SRD_WS_DEFAULT true    // outbound WebSocket on by default (ws_enabled 0 in the config still turns it off)
 #define DEV_HEAP_2TLS_MIN 30000   // internal-heap target with WS + turn; below it the WS closes during the turn
 
@@ -187,6 +196,10 @@ static String csvItem(const String &l, int i) { int a = 0; for (int k = 0; k < i
 enum State { ST_BOOT, ST_IDLE, ST_MUTED, ST_LISTENING, ST_THINKING, ST_SPEAKING, ST_ERROR };
 static const char *stName[] = {"BOOT", "IDLE", "MUTED", "LISTENING", "THINKING", "SPEAKING", "ERROR"};
 volatile State state = ST_BOOT;
+#ifdef SARANDIP_DISPLAY
+#include "face_render.h"
+static_assert((int)ST_BOOT == facedsp::D_BOOT && (int)ST_IDLE == facedsp::D_IDLE && (int)ST_MUTED == facedsp::D_MUTED && (int)ST_LISTENING == facedsp::D_LISTENING && (int)ST_THINKING == facedsp::D_THINKING && (int)ST_SPEAKING == facedsp::D_SPEAKING && (int)ST_ERROR == facedsp::D_ERROR, "display state enum must match State");
+#endif
 static void markOtaValid();
 static void maybeOta();
 
@@ -202,7 +215,7 @@ void setState(State s) {
   Serial.printf("[%8lu] state %s -> %s\n", millis(), stName[state], stName[s]);
   state = s;
 }
-bool isMuted() { return digitalRead(PIN_MUTE) == LOW; }
+bool isMuted() { return digitalRead(PIN_MUTE) == LOW || touchSoftMuted(); }   // switch (always wins) or touch mute (SARANDIP_TOUCH_PANEL)
 volatile bool rxEnabled = false;
 // v0.3.3: slave (mic2) is enabled BEFORE the master (mic1, owns SCK/WS) and disabled after it, so both DMA streams
 // start on the same first clock edge -> fixed sample alignment between the two channels.
@@ -304,6 +317,21 @@ void ledTask(void *) {
       if (u < 40) u = 40;
       ring.fill(ring.Color(u, u, u));
     }
+#ifdef SARANDIP_TOUCH_PANEL
+    { uint32_t u = touchFbUntil;   // touch feedback: volume = accent bar of N LEDs, mic-pad hold = bar filling toward mute, refused = red double blink
+#if defined(RING_PALETTE_YELLOW)
+      const uint32_t fbOn = ring.Color(60, 44, 0), fbOff = ring.Color(4, 3, 0);
+#else
+      const uint32_t fbOn = ring.Color(4, 35, 60), fbOff = ring.Color(0, 2, 4);
+#endif
+      if (u && (int32_t)(u - millis()) > 0) {
+        if (touchFbKind == 1) { int n = ((int)touchFbLevel * RING_LEDS + 50) / 100; if (n < 1) n = 1;
+          for (int i = 0; i < RING_LEDS; i++) ring.setPixelColor(i, i < n ? fbOn : fbOff); }
+        else if (touchFbKind == 3) { int n = ((int)touchFbLevel * RING_LEDS + 99) / 100;
+          for (int i = 0; i < RING_LEDS; i++) ring.setPixelColor(i, i < n ? fbOn : fbOff); }
+        else if (touchFbKind == 2) { if (((millis() - (u - TOUCH_PANEL_FB_MS)) / 140) % 2 == 0 && millis() - (u - TOUCH_PANEL_FB_MS) < 560) ring.fill(ring.Color(70, 0, 0)); }
+      } }
+#endif
     if (cfg.ledIdentify) {
       // one LED at a time, white, 0..RING_LEDS-1, 3 s each, then 2 s all dark; loop
       ring.clear(); uint32_t ph = millis() % (RING_LEDS * 3000 + 2000);
@@ -317,7 +345,52 @@ void ledTask(void *) {
       if (bright < 255) { uint32_t c = ring.getPixelColor(i);
         ring.setPixelColor(i, ring.Color(((c >> 16) & 255) * bright / 255, ((c >> 8) & 255) * bright / 255, (c & 255) * bright / 255)); }
     }
+#if defined(SARANDIP_DISPLAY)
+#ifndef DISPLAY_LED_SCALE
+#define DISPLAY_LED_SCALE 33        // percent of the ring level in every state except mute (the screen is the main light on display builds)
+#endif
+#ifndef DISPLAY_LED_SCALE_MUTE
+#define DISPLAY_LED_SCALE_MUTE 50   // percent while muted (privacy: the red mute cue stays obvious)
+#endif
+#ifndef DISPLAY_LED_MIN
+#define DISPLAY_LED_MIN 1           // a channel that was on is never dimmed to 0 (the ambient indicator stays lit)
+#endif
+#ifndef DISPLAY_LED_HYST
+#define DISPLAY_LED_HYST 90         // hysteresis in 1/256 of a level: the output only changes when the target is this far past the boundary
+#endif
+    // Display builds only: scale with deterministic rounding and hysteresis. Temporal dithering was tried first and flipped low channels
+    // between neighbouring values at 50 Hz, which looked like flicker (and the current steps disturbed the display). Floor DISPLAY_LED_MIN.
+    {
+      static uint8_t ledOut[RING_LEDS][3];
+      const int sc = state == ST_MUTED ? DISPLAY_LED_SCALE_MUTE : DISPLAY_LED_SCALE;
+      for (int i = 0; i < RING_LEDS; i++) {
+        uint32_t c = ring.getPixelColor(i); uint8_t o[3];
+        for (int k = 0; k < 3; k++) {
+          int v = (c >> (16 - 8 * k)) & 255;
+          if (!v) { ledOut[i][k] = 0; o[k] = 0; continue; }
+          int t256 = v * sc * 256 / 100;          // target in 1/256 units
+          int q = ledOut[i][k];
+          int want = (t256 + 128) >> 8;           // nearest
+          if (q < DISPLAY_LED_MIN) q = want;      // first light-up: take the target directly
+          else if (want > q) { if (t256 > (q * 256 + 128 + DISPLAY_LED_HYST)) q = want; }
+          else if (want < q) { if (t256 < (q * 256 - 128 - DISPLAY_LED_HYST)) q = want; }
+          if (q < DISPLAY_LED_MIN) q = DISPLAY_LED_MIN;
+          ledOut[i][k] = (uint8_t)q; o[k] = (uint8_t)q;
+        }
+        ring.setPixelColor(i, ring.Color(o[0], o[1], o[2]));
+      }
+    }
+    // Send only when the pixel buffer changed (the old loop sent the same frame 50 times a second).
+    {
+      static uint32_t ledPrev[RING_LEDS]; static bool ledHave = false; bool changed = !ledHave;
+      for (int i = 0; i < RING_LEDS; i++) { uint32_t c = ring.getPixelColor(i); if (c != ledPrev[i]) changed = true; ledPrev[i] = c; }
+      ledHave = true;
+      if (changed) ring.show();
+    }
+#else
     ring.show();
+#endif
+    displayPost((uint8_t)state, ledPaused, ledAmb, ledAmbSpeech, ledNoServer);   // SARANDIP_DISPLAY: same flags as the ring
     if (cfg.boardLedOff && (it % 50) == 0) rgbLedWrite(48, 0, 0, 0);  // onboard RGB, re-blank ~1/s
     vTaskDelay(pdMS_TO_TICKS(20));
   }
@@ -642,6 +715,9 @@ size_t record(const RecLimit *over = nullptr) {
     n += c;
     float rms = sqrt(acc / (c ? c : 1));
     if (rms > maxRms) maxRms = rms;
+    { int lv = (int)((rms - vt.noise) * (255.0f / 3000.0f)); if (lv < 0) lv = 0; if (lv > 255) lv = 255;   // listening face: mic level above the floor, time left before the no-speech cancel
+      int rem = vt.spoke ? 255 : (noSp > 0 ? (int)(255.0f * (1.0f - (float)now / (float)noSp)) : 255); if (rem < 0) rem = 0;
+      displayMicLevel((uint8_t)lv, (uint8_t)rem); }
     if (live && !vt.spoke) vt.noise = liveFloorUpdate(vt.noise, rms, cfg.floorCap, cfg.minAbs);
     if (now < (uint32_t)ign) {
       if (!havePre) vt.noise = min(0.8f * vt.noise + 0.2f * rms, cfg.floorCap);
@@ -739,11 +815,11 @@ void spkBegin(uint32_t rate) {
 }
 volatile float spkDuck = 1.0f;   // barge-in ducking target (1 = full volume)
 void writeSpk(const int16_t *s, int n) {
-  int16_t o[512]; const float g0 = spkG; const float tgt = spkDuck; const float kA = 0.0062f, kR = 0.00042f;
+  int16_t o[512]; uint64_t sq = 0; /* sum of squares of the input (before gain/volume) -> displaySpkLevel */ const float g0 = spkG; const float tgt = spkDuck; const float kA = 0.0062f, kR = 0.00042f;
   for (int k = 0; k < n; k += 512) {
     int c = min(512, n - k);
     for (int i = 0; i < c; i++) {
-      int a = abs((int)s[k + i]); if (a > spkPeakIn) spkPeakIn = a;
+      int a = abs((int)s[k + i]); if (a > spkPeakIn) spkPeakIn = a; sq += (uint32_t)(a * a);
       duckCur += (tgt - duckCur) * (tgt < duckCur ? kA : kR);
       float x = s[k + i] * g0 * duckCur;
       spkLp += spkA * (x - spkLp); x = spkLp;
@@ -752,6 +828,7 @@ void writeSpk(const int16_t *s, int n) {
       int v = constrain((int)lrintf(x), -32767, 32767); if (abs(v) > spkPeakOut) spkPeakOut = abs(v);
       o[i] = v;
     }
+    { uint32_t rms = (uint32_t)sqrtf((float)(sq / (uint32_t)c)); sq = 0; displaySpkLevel((uint8_t)min<uint32_t>(255, rms / 24)); }   // 6000 rms -> 250
     writeMono(o, c);
   }
 }
@@ -775,6 +852,7 @@ struct PlayStats { int mode = -1; uint32_t ttfbMs = 0, hintMs = 0, bytes = 0, au
   underruns = 0, gapMs = 0, dmaUnder = 0, ringPeakMs = 0, rate = 0; float rateX = 0; bool chunked = false, netBusy = false, stopped = false; } lastPlay;
 static volatile uint32_t spkUnder = 0, spkGapMs = 0, spkPreMs = 0, spkStartMs = 0;
 volatile uint32_t spkAudioT0 = 0;   // v0.4.8: millis() when the reply audio actually starts (duck arm reference)
+volatile bool spkAudioOut = false;  // latched when the spk task starts the reply audio; cleared by the WS playback loop before it starts the spk task (state -> SPEAKING)
 static void spkTask(void *) {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -795,7 +873,7 @@ static void spkTask(void *) {
         if (avail >= need || (pEnd && avail > 0) || (pEnd && !avail)) {
           if (pEnd && !avail) break;
           buffering = false; usedNeed = max(usedNeed, need);
-          if (!started) { started = true; spkStartMs = millis() - tReq; playCount = true; if (!spkAudioT0) spkAudioT0 = millis(); }
+          if (!started) { started = true; spkStartMs = millis() - tReq; playCount = true; spkAudioOut = true; if (!spkAudioT0) spkAudioT0 = millis(); }
           else spkGapMs += millis() - tGap;
         } else { vTaskDelay(pdMS_TO_TICKS(5)); continue; }
       }
@@ -1284,7 +1362,7 @@ static void srdHead(Client &c, const char *method, const Url &u, const char *pat
   if (ctype) c.printf("Content-Type: %s\r\nContent-Length: %u\r\n", ctype, (unsigned)len);
   c.print(keepAlive ? "Connection: keep-alive\r\n\r\n" : "Connection: close\r\n\r\n");
 }
-struct Resp { int code = -1; long len = -1; bool chunked = false, close = false; String ctype, led; uint32_t audioMs = 0, followMs = 0;
+struct Resp { int code = -1; long len = -1; bool chunked = false, close = false; String ctype, led, emo; uint32_t audioMs = 0, followMs = 0;
   bool lateReply = false; char turnId[24] = {0};   // X-Sarandip-Late-Reply: 1 / X-Sarandip-Turn-Id
 };
 static bool readHead(WiFiClient &c, Resp &r, uint32_t firstTo) {
@@ -1296,6 +1374,7 @@ static bool readHead(WiFiClient &c, Resp &r, uint32_t firstTo) {
     else if (l.startsWith("content-type:")) { r.ctype = l.substring(13); r.ctype.trim(); }
     else if (l.startsWith("transfer-encoding:") && l.indexOf("chunked") >= 0) r.chunked = true;
     else if (l.startsWith("x-sarandip-led:")) { r.led = l.substring(15); r.led.trim(); }
+    else if (l.startsWith("x-sarandip-emotion:")) { r.emo = l.substring(19); r.emo.trim(); }
     else if (l.startsWith("x-sarandip-audio-ms:")) r.audioMs = l.substring(20).toInt();
     else if (l.startsWith(FOLLOW_HEADER_PREFIX)) r.followMs = parseFollowHeaderMs(l.c_str() + (sizeof FOLLOW_HEADER_PREFIX - 1));
     else if (l.startsWith("connection:") && l.indexOf("close") >= 0) r.close = true;
@@ -1540,12 +1619,28 @@ static void volumePersist(int v) {
   if (!has || cur != slot.value) p.putInt("vol", slot.value);
   p.end();
 }
+#ifdef SARANDIP_TOUCH_PANEL
+// Touch slider -> the same volume the server uses (srd.volume, persisted by volumePersist). A local change is kept over the
+// server "volume" key for TOUCH_PANEL_VOL_HOLD_MS (0 = server always wins), otherwise the next config fetch (<= 5 min) would undo it.
+static uint32_t volLocalAt = 0;
+static bool touchVolumeLocalHold() { return TOUCH_PANEL_VOL_HOLD_MS > 0 && volLocalAt && millis() - volLocalAt < (uint32_t)TOUCH_PANEL_VOL_HOLD_MS; }
+int touchVolumeGet() { return srd.volume; }
+void touchVolumeSet(int v) { srd.volume = clampVolume(v); volLocalAt = millis(); if (!volLocalAt) volLocalAt = 1; }
+void touchVolumeCommit() { volumePersist(srd.volume); }
+void touchPanelTalk() { touchHandlePress(); }   // mic-pad tap: same policy as the wrist pad (listen when idle, barge-in while speaking)
+#endif
 // --- server config merge ---
 static void applySrdConfig(const String &j, bool fromWs) {
   float f;
   if (jNum(j, "silence_end_ms", f)) srd.silEnd = constrain((int)f, 300, 3000);
   if (jNum(j, "max_utterance_ms", f)) srd.maxUtt = constrain((int)f, 1000, AMB_MAX_MS);   // ambient only; the question cap is TURN_MAX_MS
-  if (jNum(j, "volume", f)) { srd.volume = volumeFromChannel(f, fromWs); volumePersist(srd.volume); }
+  if (jNum(j, "volume", f)) {
+#ifdef SARANDIP_TOUCH_PANEL
+    if (touchVolumeLocalHold()) Serial.printf("[srd] server volume %d ignored: changed by touch less than %d s ago\n", volumeFromChannel(f, fromWs), (int)(TOUCH_PANEL_VOL_HOLD_MS / 1000));
+    else
+#endif
+    { srd.volume = volumeFromChannel(f, fromWs); volumePersist(srd.volume); }
+  }
   if (!fromWs && jNum(j, "max_bytes", f)) srd.ambMaxBytes = (long)f;
   applyAmbientKeys(j, !fromWs);
   srd.have = true;
@@ -1891,6 +1986,7 @@ bool srdTurn(size_t n, const int16_t *wakePcm, size_t wakeN, float score, int hi
     { if (pausedSrc == PAUSE_HTTP) setPaused(false, PAUSE_HTTP, "turn ok"); BodyIn b(c, r.chunked, r.len);
       playTtfbMs = millis() - t0; playHintAudioMs = r.audioMs; playChunked = r.chunked; playNetBusy = !locked;   // v0.4.3 stats
       if (earconOnAccept(cfg.earconMode)) { Serial.println("[earcon] ack after accept"); earcon(false); }
+      if (r.emo.length()) emoApply(emoFromTag(r.emo.c_str()), 0, "http header X-Sarandip-Emotion");
       res = playWavStream(b, r.len);
       srdPlayedToEnd = res && !lastPlay.stopped && !bargeHit; }
   } else if (httpTurnSilent(r.code)) { Serial.println("[srd] turn 204 -> silent (no reply)"); res = true; }
@@ -2198,6 +2294,10 @@ static void lateOnTtsEnd(const String &t) {
 }
 static void wsOnText(NetworkClientSecure &c, const String &t) {
   String ty; jStr(t, "type", ty);
+  // Optional emotion for the speaking face: {"type":"emotion","value":"happy","ms":4000}; tts_start may carry "emotion"/"mood" or a short "text"/"caption".
+  if (ty == "emotion") { String v; float ms = 0; if (!jStr(t, "value", v)) jStr(t, "emotion", v); jNum(t, "ms", ms); emoApply(emoFromTag(v.c_str()), ms > 0 ? (uint32_t)ms : 0, "ws emotion"); return; }
+  if (ty == "tts_start") { String v; if (jStr(t, "emotion", v) || jStr(t, "mood", v)) emoApply(emoFromTag(v.c_str()), 0, "tts_start tag");
+    else if ((jStr(t, "text", v) || jStr(t, "caption", v)) && v.length()) emoApply(emoFromText(v.c_str()), 0, "tts_start text"); }
   if (ty == "hello_ack") {
     wsState = 2; wsAckAt = millis(); wsConnects++; String sid, ff; jStr(t, "session_id", sid); jStr(t, "filter_version", ff);
     Serial.printf("[ws] connected, session %s, filter %s, internal heap %u (largest %u)\n", sid.c_str(), ff.c_str(),
@@ -2683,12 +2783,17 @@ void setup() {
   Serial.printf("[setup] credentials %s%s\n", have ? "present" : "missing", asked ? ", setup requested" : "");
   // Start the wrist-pad probe even if setup mode never returns, so a missing-credentials
   // boot still prints [touch] lines over serial.
+#ifdef SARANDIP_TOUCH_PANEL
+  touchPanelBegin(PIN_MUTE);   // mic pad GPIO14 + volume slider GPIO1/GPIO2 (replaces the single wrist-pad probe on GPIO14)
+#else
   touchTestSetup();
+#endif
   // Gestures must run during the setup portal too (portalRun never returns). Mute 10-flip
   // and BOOT ~25 s factory reset, and the 5-flip / BOOT ~10 s reopen, need this task up first.
   xTaskCreatePinnedToCore(gestureTask, "gesture", 3072, NULL, 1, NULL, 0);
   if (pvShouldEnterPortal(have, asked)) portalRun(ring, RING_LEDS, have ? &gCred : nullptr, gKv, FW_VERSION, kAllowHttp);
   xTaskCreatePinnedToCore(ledTask, "led", 3072, NULL, 1, NULL, 0);
+  displayBegin(PIN_MUTE);   // SARANDIP_DISPLAY only: core 0, priority 1, own SPI3 bus; before the big PSRAM allocations
   size_t want = (size_t)SR * MAX_REC_MS / 1000;
   if (psramFound()) recBuf = (int16_t *)ps_malloc(want * 2);
   if (!recBuf) { want = min<size_t>(want, (size_t)SR * 5); recBuf = (int16_t *)malloc(want * 2); }
@@ -2813,12 +2918,16 @@ static bool wsTurnFinish(bool spoke, size_t n) {
       earconDone = true;
       digitalWrite(AMP_SD, HIGH); setTxRate(SR); pRate = SR; rxOff();
       playBusy = true; ttsPlaying = true; ttsSpkOn = true; pStop = false;
+      spkAudioOut = false;   // set by the spk task when the reply audio really starts
       ulTaskNotifyTake(pdTRUE, 0);
       xTaskNotifyGive(spkTaskH);
       spkLive = true;
       Serial.printf("[turn] stream sid %d\n", sid);
     }
     if (spkLive) {
+      // The WS reply streams through the spk task, which never changed 'state': ring and face stayed THINKING while the device spoke.
+      // Show SPEAKING once the audio is out; the next setState after playback (follow-up LISTENING, IDLE, ERROR) takes over, as on HTTP.
+      if (spkAudioOut && state == ST_THINKING) setState(ST_SPEAKING);
       if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20))) {
         spkLive = false;
         portENTER_CRITICAL(&ttsMux);
@@ -3195,8 +3304,14 @@ String statusJson() {
 void loop() {
   touchLoopReady = true;
   bool m = isMuted();
-  if (m && state != ST_MUTED) { rxOff(); setState(ST_MUTED); Serial.println("[mute] MUTED (switch closed) - mic off, wake off"); }
+  if (m && state != ST_MUTED) { rxOff(); setState(ST_MUTED); Serial.printf("[mute] MUTED (%s) - mic off, wake off\n", digitalRead(PIN_MUTE) == LOW ? "switch closed" : "touch"); }
   if (!m && state == ST_MUTED) { setState(ST_IDLE); wakeReset(); idleDcSeeded = false; Serial.println("[mute] UNMUTED - wake on"); }
+#ifdef SARANDIP_TOUCH_PANEL
+  if (touchPanelBeepReq) {   // volume confirmation tone at the new level: only when idle (never over a turn or a reply)
+    touchPanelBeepReq = false;
+    if (!m && state == ST_IDLE && !playBusy) { ampOn(); tone_(1000, 70, 0.02f + 0.30f * effSpkGain()); ampOff(); wakeReset(); wakeBlockUntil = millis() + 600; }
+  }
+#endif
   srdLoop(m);   // v0.4.0: Sarandip housekeeping (backend switch, config, ambient gate, ws mute events, pushed speech)
   maybeOta();
   if (WiFi.status() != WL_CONNECTED && millis() - lastWifiTry > 15000) { lastWifiTry = millis(); Serial.println("[wifi] reconnect"); WiFi.reconnect(); }
@@ -3219,6 +3334,8 @@ void loop() {
     else if (c == 's') Serial.println(statusJson());
     else if (c == 't') touchHandlePress();
     else if (c == 'p') touchStartTestSpeak();
+    else if (c == 'd') displayDemoNext();   // SARANDIP_DISPLAY: step through every face
+    else if (c == 'e') emoApply(EMO_HAPPY, 0, "serial: the next spoken reply smiles", true);
   }
   if (refetch) {
     lastCfg = millis(); bool wasOn = rxEnabled;   // v0.3.3: mics keep running in the mic task (no power-cycle every 5 min)
